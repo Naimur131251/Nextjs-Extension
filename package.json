@@ -1,0 +1,62 @@
+{
+  "activationEvents": [
+    "onView:nextjsCreator.create",
+    "onCommand:nextjsCreator.open"
+  ],
+  "categories": [
+    "Other"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "nextjsCreator.open",
+        "title": "Next.js: Create New Project"
+      }
+    ],
+    "views": {
+      "nextjsCreator": [
+        {
+          "id": "nextjsCreator.create",
+          "name": "Create Project",
+          "type": "webview"
+        }
+      ]
+    },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "icon": "media/icon.svg",
+          "id": "nextjsCreator",
+          "title": "Next.js Creator"
+        }
+      ]
+    }
+  },
+  "description": "Create a Next.js project fast from a simple sidebar UI \u2014 no terminal prompts.",
+  "displayName": "Next.js Project Creator",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "icon": "media/icon.png",
+  "license": "MIT",
+  "main": "./extension.js",
+  "name": "nextjs-project-creator",
+  "publisher": "coder",
+  "scripts": {
+    "package": "npx --yes @vscode/vsce package --allow-missing-repository"
+  },
+  "version": "0.1.1",
+  "keywords": [
+    "nextjs",
+    "next.js",
+    "create-next-app",
+    "scaffold",
+    "react",
+    "tailwind",
+    "typescript"
+  ],
+  "galleryBanner": {
+    "color": "#000000",
+    "theme": "dark"
+  }
+}

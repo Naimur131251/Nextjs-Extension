@@ -1,0 +1,4 @@
+.vscode/**
+*.vsix
+.github/**
+PUBLISHING.md
