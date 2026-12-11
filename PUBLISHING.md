@@ -13,7 +13,7 @@ version যাবে → যাদের VS Code-এ extension install আছে
 - https://marketplace.visualstudio.com/manage -এ Microsoft account দিয়ে login
 - **Create publisher** → একটা **ID** দাও (এটা পরে আর বদলানো যায় না,
   যেমন `naimur-rahman`) আর **Name** দাও (যেমন `MD Naimur Rahman`)
-- `package.json`-এর `"publisher": "coder"` বদলে তোমার আসল ID বসাও, push করো
+- `package.json`-এ publisher ID `naimur-rahman` বসানো আছে (2026-12-11 তৈরি)
 
 ### 3. Trusted Publishing (token ছাড়াই publish)
 - Publisher page-এ তোমার publisher খোলো → **Trusted Publishing** → **Create**

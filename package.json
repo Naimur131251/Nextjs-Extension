@@ -1,8 +1,4 @@
 {
-  "activationEvents": [
-    "onView:nextjsCreator.create",
-    "onCommand:nextjsCreator.open"
-  ],
   "categories": [
     "Other"
   ],
@@ -18,7 +14,8 @@
         {
           "id": "nextjsCreator.create",
           "name": "Create Project",
-          "type": "webview"
+          "type": "webview",
+          "icon": "media/icon.svg"
         }
       ]
     },
@@ -41,7 +38,7 @@
   "license": "MIT",
   "main": "./extension.js",
   "name": "nextjs-project-creator",
-  "publisher": "coder",
+  "publisher": "naimur-rahman",
   "scripts": {
     "package": "npx --yes @vscode/vsce package --allow-missing-repository"
   },
@@ -58,5 +55,8 @@
   "galleryBanner": {
     "color": "#000000",
     "theme": "dark"
+  },
+  "author": {
+    "name": "MD Naimur Rahman"
   }
 }
