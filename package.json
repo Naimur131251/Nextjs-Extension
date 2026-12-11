@@ -58,5 +58,13 @@
   },
   "author": {
     "name": "MD Naimur Rahman"
-  }
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Naimur131251/Nextjs-Extension.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Naimur131251/Nextjs-Extension/issues"
+  },
+  "homepage": "https://github.com/Naimur131251/Nextjs-Extension#readme"
 }
