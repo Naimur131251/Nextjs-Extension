@@ -29,7 +29,7 @@
       ]
     }
   },
-  "description": "Create a Next.js project fast from a simple sidebar UI \u2014 no terminal prompts.",
+  "description": "Create a Next.js project fast from a simple sidebar UI, then search npm and install packages into it \u2014 no terminal prompts.",
   "displayName": "Next.js Project Creator",
   "engines": {
     "vscode": "^1.85.0"
@@ -42,7 +42,7 @@
   "scripts": {
     "package": "npx --yes @vscode/vsce package --allow-missing-repository"
   },
-  "version": "0.1.1",
+  "version": "0.2.0",
   "keywords": [
     "nextjs",
     "next.js",
