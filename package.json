@@ -37,7 +37,7 @@
   "icon": "media/icon.png",
   "license": "MIT",
   "main": "./extension.js",
-  "name": "nextjs-project-creator",
+  "name": "nextjs-fast-creator",
   "publisher": "naimur-rahman",
   "scripts": {
     "package": "npx --yes @vscode/vsce package --allow-missing-repository"
