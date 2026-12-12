@@ -29,7 +29,7 @@
       ]
     }
   },
-  "description": "Create a Next.js project fast from a simple sidebar UI, then install packages by npm search and re-install your saved packages in one click \u2014 no terminal prompts.",
+  "description": "Create Next.js projects fast from a sidebar UI \u2014 and re-install your saved npm packages in one click.",
   "displayName": "Next.js Project Creator",
   "engines": {
     "vscode": "^1.85.0"
