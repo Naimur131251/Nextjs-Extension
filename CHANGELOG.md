@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.3.0
+
+- Packages tab now has **My Packages** instead of category cards: every
+  package you install (by npm search here, or in the terminal — picked up
+  from the project's package.json) is saved in VS Code and listed here.
+  In a new project, click Install (or tick several and use Install
+  Selected) to add them again without searching. Installed packages show
+  an Uninstall button (with confirmation); the x removes a package from
+  the list only. Core packages (next, react, typescript, tailwindcss...)
+  are kept out of the list. Installed check looks at node_modules, so a
+  cloned project shows packages as installed only after they are really
+  downloaded.
+- Packages tab auto-selects the project folder currently open in VS Code
+  instead of the last used one.
+- My Packages is split into Dependencies / DevDependencies dropdowns
+  (Dependencies open, DevDependencies closed by default).
+- Icon: black rounded square with an N cutout.
+- Includes the 0.2.1 double-click Create button fix.
+
+## 0.2.1
+
+- Fix: double-clicking Create no longer re-enables the Create button while
+  a project is still being created; it stays disabled until creation ends.
+
 ## 0.2.0
 
 - Template folders toggle (on by default): after creating a project, adds

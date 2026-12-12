@@ -19,6 +19,15 @@ const DEFAULTS = {
   templateFolders: true,
 };
 
+
+// Packages every Next.js project already has — kept out of My Packages so
+// they are never uninstalled by mistake.
+const CORE_PACKAGES = new Set([
+  'next', 'react', 'react-dom', 'typescript', 'tailwindcss',
+  '@tailwindcss/postcss', 'postcss', 'autoprefixer', 'eslint',
+  'eslint-config-next', '@types/node', '@types/react', '@types/react-dom',
+]);
+
 const RUNNERS = {
   npm: { cmd: 'npx --yes create-next-app@latest', flag: '--use-npm' },
   pnpm: { cmd: 'pnpm dlx create-next-app@latest', flag: '--use-pnpm' },
@@ -33,10 +42,26 @@ function stripAnsi(text) {
 
 const PACKAGE_NAME_RE = /^(@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/;
 
+function readInstalled(projectDir) {
+  const deps = readDeps(projectDir);
+  if (!deps) return null;
+  return Object.keys(deps).filter((name) =>
+    fs.existsSync(path.join(projectDir, 'node_modules', name, 'package.json')));
+}
+
 function readDeps(projectDir) {
   try {
     const pkg = JSON.parse(fs.readFileSync(path.join(projectDir, 'package.json'), 'utf8'));
     return { ...pkg.dependencies, ...pkg.devDependencies };
+  } catch {
+    return null;
+  }
+}
+
+function readPkgDeps(projectDir) {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(projectDir, 'package.json'), 'utf8'));
+    return { deps: pkg.dependencies || {}, devDeps: pkg.devDependencies || {} };
   } catch {
     return null;
   }
@@ -49,11 +74,20 @@ function detectPackageManager(projectDir) {
   return 'npm';
 }
 
-function installCommand(pm, name, dev) {
-  if (pm === 'pnpm') return `pnpm add ${dev ? '-D ' : ''}${name}`;
-  if (pm === 'yarn') return `yarn add ${dev ? '-D ' : ''}${name}`;
-  if (pm === 'bun') return `bun add ${dev ? '-d ' : ''}${name}`;
-  return `npm install ${dev ? '--save-dev ' : ''}${name}`;
+function installCommand(pm, names, dev) {
+  const list = Array.isArray(names) ? names.join(' ') : names;
+  if (pm === 'pnpm') return `pnpm add ${dev ? '-D ' : ''}${list}`;
+  if (pm === 'yarn') return `yarn add ${dev ? '-D ' : ''}${list}`;
+  if (pm === 'bun') return `bun add ${dev ? '-d ' : ''}${list}`;
+  return `npm install ${dev ? '--save-dev ' : ''}${list}`;
+}
+
+function uninstallCommand(pm, names) {
+  const list = Array.isArray(names) ? names.join(' ') : names;
+  if (pm === 'pnpm') return `pnpm remove ${list}`;
+  if (pm === 'yarn') return `yarn remove ${list}`;
+  if (pm === 'bun') return `bun remove ${list}`;
+  return `npm uninstall ${list}`;
 }
 
 function searchNpm(query) {
@@ -105,6 +139,17 @@ class CreatorViewProvider {
     if (this.view) this.view.webview.postMessage(msg);
   }
 
+  currentProject() {
+    const ws = vscode.workspace.workspaceFolders;
+    if (ws && ws.length) {
+      const withPkg = ws.find((f) => fs.existsSync(path.join(f.uri.fsPath, 'package.json')));
+      if (withPkg) return withPkg.uri.fsPath;
+    }
+    const last = this.context.globalState.get('nextjsCreator.lastProject', '');
+    if (last && fs.existsSync(path.join(last, 'package.json'))) return last;
+    return ws && ws.length ? ws[0].uri.fsPath : (last || '');
+  }
+
   settings() {
     const saved = this.context.globalState.get('nextjsCreator.settings', {});
     const merged = { ...DEFAULTS, ...saved };
@@ -117,7 +162,7 @@ class CreatorViewProvider {
 
   async onMessage(msg) {
     if (msg.type === 'ready') {
-      this.post({ type: 'init', settings: this.settings(), lastProject: this.context.globalState.get('nextjsCreator.lastProject', '') });
+      this.post({ type: 'init', settings: this.settings(), lastProject: this.currentProject() });
     } else if (msg.type === 'browse') {
       const picked = await vscode.window.showOpenDialog({
         canSelectFolders: true,
@@ -142,7 +187,13 @@ class CreatorViewProvider {
     } else if (msg.type === 'searchPackages') {
       await this.searchPackages(msg.query, msg.project, msg.seq);
     } else if (msg.type === 'installPackage') {
-      await this.installPackage(msg.project, msg.name, msg.dev);
+      await this.installPackage(msg.project, msg.names || msg.name, msg.dev, msg.items);
+    } else if (msg.type === 'uninstallPackage') {
+      await this.uninstallPackage(msg.project, msg.name);
+    } else if (msg.type === 'getMyPackages') {
+      await this.syncMyPackages(msg.project);
+    } else if (msg.type === 'removeMyPackage') {
+      await this.removeMyPackage(msg.name, msg.project);
     } else if (msg.type === 'create') {
       await this.create(msg.options);
     } else if (msg.type === 'cancel') {
@@ -171,22 +222,23 @@ class CreatorViewProvider {
     }
     try {
       const results = await searchNpm(q);
-      const deps = project ? readDeps(String(project)) : null;
-      for (const r of results) r.installed = !!(deps && deps[r.name]);
+      const installed = project ? readInstalled(String(project)) : null;
+      for (const r of results) r.installed = !!(installed && installed.includes(r.name));
       this.post({ type: 'packageResults', seq, results });
     } catch {
       this.post({ type: 'packageResults', seq, results: [], error: 'Search failed — check your internet connection.' });
     }
   }
 
-  async installPackage(project, name, dev) {
+  async installPackage(project, name, dev, items) {
     if (this.child) {
       this.post({ type: 'pkgError', text: 'Something is already running. Wait for it to finish.' });
       return;
     }
     const projectDir = String(project || '').trim();
-    const pkgName = String(name || '').trim();
-    if (!PACKAGE_NAME_RE.test(pkgName)) {
+    const names = (Array.isArray(name) ? name : [name]).map((n) => String(n || '').trim()).filter(Boolean);
+    const pkgName = names.join(', ');
+    if (!names.length || names.some((n) => !PACKAGE_NAME_RE.test(n))) {
       this.post({ type: 'pkgError', text: 'Invalid package name.' });
       return;
     }
@@ -195,7 +247,20 @@ class CreatorViewProvider {
       return;
     }
     const pm = detectPackageManager(projectDir);
-    const command = installCommand(pm, pkgName, !!dev);
+    let command = installCommand(pm, names, !!dev);
+    let remember = names.map((n) => ({ name: n, dev: !!dev }));
+    if (Array.isArray(items) && items.length) {
+      const clean = items.filter((i) => i && PACKAGE_NAME_RE.test(String(i.name || '')));
+      if (clean.length) {
+        const normal = clean.filter((i) => !i.dev).map((i) => i.name);
+        const devs = clean.filter((i) => i.dev).map((i) => i.name);
+        command = [
+          normal.length ? installCommand(pm, normal, false) : '',
+          devs.length ? installCommand(pm, devs, true) : '',
+        ].filter(Boolean).join(' && ');
+        remember = clean.map((i) => ({ name: i.name, dev: !!i.dev }));
+      }
+    }
     await this.context.globalState.update('nextjsCreator.lastProject', projectDir);
     this.post({ type: 'pkgStarted', name: pkgName, text: `> ${command}\n(in ${projectDir})\n\n` });
 
@@ -215,6 +280,7 @@ class CreatorViewProvider {
     child.on('close', (code) => {
       this.child = null;
       if (code === 0) {
+        this.rememberPackages(remember);
         this.post({ type: 'pkgDone', name: pkgName, text: `\nInstalled ${pkgName}.\n` });
       } else {
         this.post({ type: 'pkgError', text: `Install failed (exit code ${code}). Check the log above.` });
@@ -222,9 +288,105 @@ class CreatorViewProvider {
     });
   }
 
+  async uninstallPackage(project, name) {
+    if (this.child) {
+      this.post({ type: 'pkgError', text: 'Something is already running. Wait for it to finish.' });
+      return;
+    }
+    const projectDir = String(project || '').trim();
+    const pkgName = String(name || '').trim();
+    if (!PACKAGE_NAME_RE.test(pkgName)) {
+      this.post({ type: 'pkgError', text: 'Invalid package name.' });
+      return;
+    }
+    const installed = projectDir ? readInstalled(projectDir) : null;
+    if (!installed || !installed.includes(pkgName)) {
+      this.post({ type: 'pkgError', text: `${pkgName} is not installed in this project.` });
+      return;
+    }
+    const choice = await vscode.window.showWarningMessage(
+      `Uninstall ${pkgName} from this project?`,
+      { modal: true },
+      'Uninstall'
+    );
+    if (choice !== 'Uninstall') return;
+    const pm = detectPackageManager(projectDir);
+    const command = uninstallCommand(pm, [pkgName]);
+    this.post({ type: 'pkgStarted', name: pkgName, action: 'uninstall', text: `> ${command}\n(in ${projectDir})\n\n` });
+    const child = spawn(command, {
+      cwd: projectDir,
+      shell: true,
+      env: { ...process.env, CI: 'true', FORCE_COLOR: '0' },
+    });
+    this.child = child;
+    const onData = (data) => this.post({ type: 'pkgLog', text: stripAnsi(data.toString()) });
+    child.stdout.on('data', onData);
+    child.stderr.on('data', onData);
+    child.on('error', (err) => {
+      this.child = null;
+      this.post({ type: 'pkgError', text: `Could not start: ${err.message}` });
+    });
+    child.on('close', (code) => {
+      this.child = null;
+      if (code === 0) {
+        this.post({ type: 'pkgDone', name: pkgName, action: 'uninstall', text: `\nUninstalled ${pkgName}.\n` });
+      } else {
+        this.post({ type: 'pkgError', text: `Uninstall failed (exit code ${code}). Check the log above.` });
+      }
+    });
+  }
+
+  savedMyPackages() {
+    const list = this.context.globalState.get('nextjsCreator.myPackages', []);
+    return Array.isArray(list) ? list.filter((i) => i && i.name) : [];
+  }
+
+  async rememberPackages(items) {
+    const list = this.savedMyPackages();
+    const removed = new Set(this.context.globalState.get('nextjsCreator.myPackagesRemoved', []));
+    for (const item of items) {
+      if (CORE_PACKAGES.has(item.name)) continue;
+      removed.delete(item.name);
+      const found = list.find((i) => i.name === item.name);
+      if (found) found.dev = !!item.dev;
+      else list.push({ name: item.name, dev: !!item.dev });
+    }
+    await this.context.globalState.update('nextjsCreator.myPackages', list);
+    await this.context.globalState.update('nextjsCreator.myPackagesRemoved', [...removed]);
+  }
+
+  async syncMyPackages(project) {
+    const projectDir = String(project || '').trim();
+    const pkg = projectDir ? readPkgDeps(projectDir) : null;
+    if (pkg) {
+      const removed = new Set(this.context.globalState.get('nextjsCreator.myPackagesRemoved', []));
+      const fromProject = [
+        ...Object.keys(pkg.deps).map((name) => ({ name, dev: false })),
+        ...Object.keys(pkg.devDeps).map((name) => ({ name, dev: true })),
+      ].filter((i) => !CORE_PACKAGES.has(i.name) && !removed.has(i.name));
+      if (fromProject.length) await this.rememberPackages(fromProject);
+    }
+    const installed = projectDir ? readInstalled(projectDir) : null;
+    const packages = this.savedMyPackages()
+      .map((i) => ({ name: i.name, dev: !!i.dev, installed: !!(installed && installed.includes(i.name)) }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    this.post({ type: 'myPackages', packages });
+  }
+
+  async removeMyPackage(name, project) {
+    const pkgName = String(name || '').trim();
+    if (!pkgName) return;
+    const list = this.savedMyPackages().filter((i) => i.name !== pkgName);
+    const removed = new Set(this.context.globalState.get('nextjsCreator.myPackagesRemoved', []));
+    removed.add(pkgName);
+    await this.context.globalState.update('nextjsCreator.myPackages', list);
+    await this.context.globalState.update('nextjsCreator.myPackagesRemoved', [...removed]);
+    await this.syncMyPackages(project);
+  }
+
   async create(options) {
     if (this.child) {
-      this.post({ type: 'error', text: 'A project is already being created. Wait for it to finish.' });
+      this.post({ type: 'error', busy: true, text: 'A project is already being created. Wait for it to finish.' });
       return;
     }
 
@@ -386,6 +548,13 @@ function getHtml(webview) {
     background: var(--vscode-textCodeBlock-background, rgba(127,127,127,.12)); border-radius: 4px; display: none;
   }
   #pkgCancel { width: 100%; margin-top: 6px; display: none; }
+  #installSelected { width: 100%; margin-top: 10px; padding: 9px; font-size: 13px; font-weight: 600; background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
+  #installSelected:disabled { opacity: .5; cursor: default; }
+  .divider { text-align: center; color: var(--vscode-descriptionForeground); font-size: 11px; margin: 16px 0 4px; }
+  .pkg input[type="checkbox"] { margin-top: 3px; flex-shrink: 0; }
+  .pkg .removeBtn { padding: 4px 7px; font-size: 12px; opacity: .7; }
+  .pkg .removeBtn:hover { opacity: 1; }
+  .pkgSection { width: 100%; text-align: left; margin-top: 8px; padding: 7px 8px; font-size: 12px; font-weight: 600; }
   #log {
     margin-top: 8px; padding: 8px; height: 180px; overflow-y: auto; white-space: pre-wrap; word-break: break-all;
     font-family: var(--vscode-editor-font-family, monospace); font-size: 11px; line-height: 1.45;
@@ -448,7 +617,7 @@ function getHtml(webview) {
 
   <div id="sectionPackages" style="display:none">
   <h2>Install Packages</h2>
-  <div class="sub">Search npm and install into your project — no terminal.</div>
+  <div class="sub">Packages you install are saved here — next project, one click to install again.</div>
 
   <label class="field" for="project">Project</label>
   <div class="row">
@@ -456,6 +625,10 @@ function getHtml(webview) {
     <button id="browseProject" type="button">Browse</button>
   </div>
 
+  <label class="field">My Packages</label>
+  <div id="myPackages"></div>
+
+  <div class="divider">or search npm</div>
   <label class="field" for="pkgSearch">Search npm</label>
   <input type="text" id="pkgSearch" placeholder="lucide-react" spellcheck="false">
   <div class="toggles" style="grid-template-columns:1fr">
@@ -492,6 +665,8 @@ function getHtml(webview) {
   $('name').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('create').click(); });
 
   $('create').addEventListener('click', () => {
+    if ($('create').disabled) return;
+    setBusy(true);
     const options = { name: $('name').value, folder: $('folder').value, packageManager: $('packageManager').value };
     toggles.forEach(id => { options[id] = $(id).checked; });
     vscode.postMessage({ type: 'create', options });
@@ -512,6 +687,7 @@ function getHtml(webview) {
       $('packageManager').value = s.packageManager || 'npm';
       toggles.forEach(id => { $(id).checked = !!s[id]; });
       if (msg.lastProject) $('project').value = msg.lastProject;
+      refreshMyPackages();
       $('name').focus();
     } else if (msg.type === 'folder') {
       $('folder').value = msg.folder;
@@ -522,17 +698,22 @@ function getHtml(webview) {
       $('log').textContent += msg.text; $('log').scrollTop = $('log').scrollHeight;
     } else if (msg.type === 'projectFolder') {
       $('project').value = msg.folder;
+      refreshMyPackages();
       runSearch();
+    } else if (msg.type === 'myPackages') {
+      myPackages = msg.packages || [];
+      renderMyPackages();
     } else if (msg.type === 'packageResults') {
       if (msg.seq !== searchSeq) return;
       if (msg.error) setPkgStatus(msg.error, 'error');
       renderResults(msg.results || []);
     } else if (msg.type === 'pkgStarted') {
       installing = msg.name;
-      setPkgStatus('Installing ' + msg.name + '...', '');
+      setPkgStatus((msg.action === 'uninstall' ? 'Uninstalling ' : 'Installing ') + msg.name + '...', '');
       $('pkgCancel').style.display = 'block';
       $('pkgLog').style.display = 'block';
       $('pkgLog').textContent = msg.text;
+      renderMyPackages();
       runSearch();
     } else if (msg.type === 'pkgLog') {
       $('pkgLog').textContent += msg.text;
@@ -540,21 +721,25 @@ function getHtml(webview) {
     } else if (msg.type === 'pkgDone') {
       installing = null;
       $('pkgCancel').style.display = 'none';
-      setPkgStatus(msg.name + ' installed.', 'ok');
+      setPkgStatus(msg.name + (msg.action === 'uninstall' ? ' uninstalled.' : ' installed.'), 'ok');
       $('pkgLog').textContent += msg.text;
       $('pkgLog').scrollTop = $('pkgLog').scrollHeight;
+      refreshMyPackages();
       runSearch();
     } else if (msg.type === 'pkgError') {
       installing = null;
       $('pkgCancel').style.display = 'none';
       setPkgStatus(msg.text, 'error');
+      renderMyPackages();
+      refreshMyPackages();
       runSearch();
     } else if (msg.type === 'done') {
       setBusy(false); setStatus('Project created.', 'ok');
       if (msg.project) $('project').value = msg.project;
       $('log').textContent += msg.text; $('log').scrollTop = $('log').scrollHeight;
     } else if (msg.type === 'error') {
-      setBusy(false); setStatus(msg.text, 'error');
+      if (!msg.busy) setBusy(false);
+      setStatus(msg.text, 'error');
     }
   });
 
@@ -586,7 +771,7 @@ function getHtml(webview) {
     searchTimer = setTimeout(runSearch, 400);
   });
   $('browseProject').addEventListener('click', () => vscode.postMessage({ type: 'browseProject' }));
-  $('project').addEventListener('change', runSearch);
+  $('project').addEventListener('change', () => { refreshMyPackages(); runSearch(); });
   $('pkgCancel').addEventListener('click', () => vscode.postMessage({ type: 'cancel' }));
 
   function setPkgStatus(text, cls) { $('pkgStatus').textContent = text; $('pkgStatus').className = cls || ''; }
@@ -622,8 +807,11 @@ function getHtml(webview) {
       btn.type = 'button';
       btn.dataset.pkg = r.name;
       if (r.installed) {
-        btn.textContent = 'Installed \u2713';
-        btn.disabled = true;
+        btn.textContent = installing === r.name ? 'Uninstalling...' : 'Uninstall';
+        btn.disabled = !!installing;
+        btn.addEventListener('click', () => {
+          vscode.postMessage({ type: 'uninstallPackage', project: $('project').value, name: r.name });
+        });
       } else if (installing === r.name) {
         btn.textContent = 'Installing...';
         btn.disabled = true;
@@ -640,6 +828,107 @@ function getHtml(webview) {
     });
   }
 
+
+  // My Packages: everything the user has installed before, saved in
+  // VS Code and merged with the current project's package.json.
+  let myPackages = [];
+  const selected = new Set();
+  const sectionOpen = { deps: true, devDeps: false };
+
+  function refreshMyPackages() {
+    vscode.postMessage({ type: 'getMyPackages', project: $('project').value });
+  }
+  function renderMyPackages() {
+    const box = $('myPackages');
+    box.textContent = '';
+    if (!myPackages.length) {
+      const empty = document.createElement('div');
+      empty.className = 'sub';
+      empty.textContent = 'Nothing saved yet. Search below and install a package — it will be saved here for your next project.';
+      box.appendChild(empty);
+      return;
+    }
+    const renderRow = (p) => {
+      const row = document.createElement('div');
+      row.className = 'pkg';
+      const info = document.createElement('div');
+      info.className = 'info';
+      const nameLine = document.createElement('div');
+      nameLine.className = 'pname';
+      nameLine.textContent = p.name;
+      info.appendChild(nameLine);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      const removeBtn = document.createElement('button');
+      removeBtn.type = 'button';
+      removeBtn.className = 'removeBtn';
+      removeBtn.textContent = '\u00d7';
+      removeBtn.title = 'Remove from My Packages';
+      removeBtn.disabled = !!installing;
+      removeBtn.addEventListener('click', () => {
+        selected.delete(p.name);
+        vscode.postMessage({ type: 'removeMyPackage', name: p.name, project: $('project').value });
+      });
+      if (p.installed) {
+        selected.delete(p.name);
+        btn.textContent = installing === p.name ? 'Uninstalling...' : 'Uninstall';
+        btn.disabled = !!installing;
+        btn.addEventListener('click', () => {
+          vscode.postMessage({ type: 'uninstallPackage', project: $('project').value, name: p.name });
+        });
+        row.appendChild(info);
+        row.appendChild(btn);
+        row.appendChild(removeBtn);
+      } else {
+        const check = document.createElement('input');
+        check.type = 'checkbox';
+        check.checked = selected.has(p.name);
+        check.disabled = !!installing;
+        check.addEventListener('change', () => {
+          if (check.checked) selected.add(p.name); else selected.delete(p.name);
+          renderMyPackages();
+        });
+        btn.textContent = installing && installing.includes(p.name) ? 'Installing...' : 'Install';
+        btn.disabled = !!installing;
+        btn.addEventListener('click', () => {
+          vscode.postMessage({ type: 'installPackage', project: $('project').value, names: [p.name], dev: !!p.dev });
+        });
+        row.appendChild(check);
+        row.appendChild(info);
+        row.appendChild(btn);
+        row.appendChild(removeBtn);
+      }
+      box.appendChild(row);
+    };
+    const sections = [
+      { key: 'deps', title: 'Dependencies', items: myPackages.filter((p) => !p.dev) },
+      { key: 'devDeps', title: 'DevDependencies', items: myPackages.filter((p) => p.dev) },
+    ];
+    sections.forEach((section) => {
+      const header = document.createElement('button');
+      header.type = 'button';
+      header.className = 'pkgSection';
+      header.textContent = (sectionOpen[section.key] ? '\u25be ' : '\u25b8 ') + section.title + ' (' + section.items.length + ')';
+      header.addEventListener('click', () => {
+        sectionOpen[section.key] = !sectionOpen[section.key];
+        renderMyPackages();
+      });
+      box.appendChild(header);
+      if (sectionOpen[section.key]) section.items.forEach(renderRow);
+    });
+    const selBtn = document.createElement('button');
+    selBtn.type = 'button';
+    selBtn.id = 'installSelected';
+    selBtn.textContent = 'Install Selected (' + selected.size + ')';
+    selBtn.disabled = !selected.size || !!installing;
+    selBtn.addEventListener('click', () => {
+      const items = myPackages.filter((p) => selected.has(p.name)).map((p) => ({ name: p.name, dev: !!p.dev }));
+      vscode.postMessage({ type: 'installPackage', project: $('project').value, names: items.map((i) => i.name), items });
+      selected.clear();
+    });
+    box.appendChild(selBtn);
+  }
+
   vscode.postMessage({ type: 'ready' });
 </script>
 </body>
@@ -654,7 +943,10 @@ function activate(context) {
     }),
     vscode.commands.registerCommand('nextjsCreator.open', () =>
       vscode.commands.executeCommand('workbench.view.extension.nextjsCreator')
-    )
+    ),
+    vscode.workspace.onDidChangeWorkspaceFolders(() => {
+      provider.post({ type: 'projectFolder', folder: provider.currentProject() });
+    })
   );
 }
 

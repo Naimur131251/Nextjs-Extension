@@ -19,10 +19,14 @@ sidebar UI — no terminal prompts.
 
 ## Installing packages
 
-Open the **Packages** tab, search npm (for example `lucide-react`), and
-click **Install** — the package is installed into your last created project,
-or any project folder you browse to. Packages that are already installed are
-marked, and there is a devDependency toggle for `@types/...` style packages.
+Open the **Packages** tab and search npm (for example `lucide-react`),
+then click **Install** — the package is installed into the project open in
+VS Code, or any project folder you browse to. Every package you install is
+saved under **My Packages** (terminal installs are picked up from the
+project's `package.json` too), so in your next project you can install them
+again with one click instead of searching. Installed packages show an
+**Uninstall** button, and there is a devDependency toggle for `@types/...`
+style packages.
 
 Under the hood it runs the official `create-next-app@latest` with all options
 passed as flags, so nothing ever asks a question in the terminal.
@@ -31,7 +35,7 @@ passed as flags, so nothing ever asks a question in the terminal.
 
 1. Open VS Code → Extensions panel.
 2. Click the `...` menu at the top of the Extensions panel.
-3. Choose **Install from VSIX...** and pick `nextjs-fast-creator-0.1.1.vsix`.
+3. Choose **Install from VSIX...** and pick the `.vsix` file.
 
 ## Develop
 
