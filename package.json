@@ -42,7 +42,7 @@
   "scripts": {
     "package": "npx --yes @vscode/vsce package --allow-missing-repository"
   },
-  "version": "0.3.0",
+  "version": "0.3.1",
   "keywords": [
     "nextjs",
     "next.js",
